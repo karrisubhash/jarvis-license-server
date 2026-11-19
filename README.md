@@ -4,11 +4,18 @@ Decides who may use the copies of Jarvis you give out. You create a username and
 each person on the admin page; their Jarvis signs in once and then checks in every 5 minutes.
 Disable or delete them and their Jarvis stops at its next check-in.
 
-- **Admin page:** https://jarvis-license-krbe22.azurewebsites.net/admin
+- **Admin page:** https://jarvis-license-7fpb.onrender.com/admin
 - **Admin login:** in `data/jarvis_secrets/license_admin.txt` on the admin's PC (never commit it)
-- **Hosting:** Azure App Service, free F1 plan, Korea Central, resource group `jarvis-license-rg`.
-  The database is a small SQLite file copied to Blob Storage (`jarvislicense442b9c`, container
-  `license`) after every change, because the free plan's disk is wiped when the app restarts.
+- **Hosting (all free, no card):**
+  - Server: [Render](https://dashboard.render.com/web/srv-dbve02brjlhs73bm3tag) free web service
+    `jarvis-license`, Singapore, deployed automatically from this repo's `main` branch.
+  - Database: Supabase Postgres (project `ggrgornoampnhlskfvqn`, Tokyo), schema `jarvis_license`
+    (tables `users`, `sessions`, `audit`). Not in `public`, so Supabase's web API can't reach it;
+    row level security is on as well. Browse it in Supabase → Table Editor → schema `jarvis_license`.
+  - Keep-alive: `.github/workflows/keepalive.yml` calls `/healthz/db` daily, because Supabase pauses
+    a free project after 7 days without activity (repository variable `LICENSE_SERVER_URL`).
+- Keys for running these (Render API key, database password) are in
+  `data/jarvis_secrets/hosting_keys.txt` on the admin's PC.
 
 ## Day to day (admin page)
 
@@ -38,20 +45,26 @@ The **Recent activity** list shows sign-ins, failed passwords and every admin ac
 - Jarvis is Python source, so a technically skilled user could edit out the check. This keeps honest
   users honest and lets you revoke access; it is not copy protection.
 - Disabling a user stops their Jarvis, not their AI key (it's theirs).
-- The free plan allows 60 CPU minutes a day and sleeps when idle (the first request after a quiet
-  period takes ~20-30 s; Jarvis waits up to 30 s). Fine for a few dozen people. If it outgrows that:
-  `az appservice plan update -g jarvis-license-rg -n jarvis-license-plan-kr --sku B1` (~US$13/month).
+- Render's free server sleeps after 15 minutes without requests and takes about a minute to wake.
+  While anyone has Jarvis open, its check-ins keep it awake. Signing in waits up to 75 s for it;
+  starting Jarvis doesn't wait (it works offline for a moment and checks again 90 s later).
+- Render's 750 free hours a month are shared by every free service in the workspace (sleeping time
+  doesn't count). One always-awake service uses ~744.
+- Supabase free: 500 MB database, paused after 7 idle days (the daily keep-alive prevents that).
 
 ## Updating the server
 
 ```powershell
 cd license_server
 python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt pytest httpx
-.\.venv\Scripts\python -m pytest -q tests      # 10 tests
-.\.venv\Scripts\python deploy.py               # builds with Linux packages and uploads (needs `az login`)
+.\.venv\Scripts\python -m pytest -q tests      # SQLite; set LICENSE_TEST_DATABASE_URL to also test Postgres
+git push                                       # Render deploys main automatically
 ```
 
-Server settings are App Service application settings (Azure portal → the app → Environment variables):
+Server settings are Render environment variables (Render dashboard → jarvis-license → Environment):
 `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (make one with `python manage.py hash-password`), `SECRET_KEY`,
-`CHECK_INTERVAL_S`, `LICENSE_DB`, `BACKUP_CONNECTION_STRING`. Changing the admin password = set a new
-`ADMIN_PASSWORD_HASH`.
+`CHECK_INTERVAL_S`, `DATABASE_URL` (Supabase *Session pooler* string, password URL-encoded),
+`DATABASE_SCHEMA`. Changing the admin password = set a new `ADMIN_PASSWORD_HASH`.
+
+Without `DATABASE_URL` the server uses a SQLite file instead (`LICENSE_DB`), optionally copied to Azure
+Blob Storage (`BACKUP_CONNECTION_STRING`); `deploy.py` deploys that variant to Azure App Service.

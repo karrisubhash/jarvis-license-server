@@ -18,6 +18,10 @@ services:
         value: "300"
       - key: DATABASE_SCHEMA
         value: jarvis_license
+      # Render sits behind Cloudflare, which sets this to the caller's address and rejects
+      # requests that try to supply it (X-Forwarded-For's first entry can be made up).
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: SECRET_KEY
         generateValue: true
       - key: ADMIN_USERNAME
