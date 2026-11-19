@@ -562,6 +562,15 @@ def create_app(db_path: str | Path | None = None, *, secret_key: str | None = No
     def healthz() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.get("/admin/debug/ip")
+    def debug_ip(request: Request) -> Response:      # TEMPORARY: find the host's client-IP header
+        redirect = admin_required(request)
+        if redirect:
+            return redirect
+        names = ["x-forwarded-for", "true-client-ip", "cf-connecting-ip", "x-real-ip", "forwarded"]
+        return JSONResponse({"socket": request.client.host if request.client else None,
+                             "client_ip": client_ip(request), **{n: request.headers.get(n) for n in names}})
+
     @app.get("/healthz/db")
     def healthz_db() -> dict[str, bool]:
         # Also touches the database: the daily keep-alive uses it, because a free Supabase
