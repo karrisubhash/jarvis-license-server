@@ -13,13 +13,38 @@ from fastapi.testclient import TestClient  # noqa: E402
 import app as server  # noqa: E402
 
 ADMIN_PW = "correct horse battery"
+# Set to a Postgres URL to run the tests against Postgres too (each test gets its own schema,
+# dropped afterwards), e.g. postgresql://jl@127.0.0.1:55432/postgres for a local throwaway server.
+PG_URL = os.environ.get("LICENSE_TEST_DATABASE_URL", "")
 
 
 @pytest.fixture()
-def client(tmp_path):
-    application = server.create_app(tmp_path / "t.db", secret_key="s" * 40, admin_username="boss",
-                                    admin_password_hash=server.hash_password(ADMIN_PW), check_interval_s=120)
-    return TestClient(application)
+def pg_schema():
+    if not PG_URL:
+        pytest.skip("LICENSE_TEST_DATABASE_URL not set")
+    import psycopg
+
+    schema = "jl_test_" + os.urandom(4).hex()
+    yield schema
+    with psycopg.connect(PG_URL, autocommit=True) as conn:
+        conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+def make_app(target, schema=None, **extra):
+    return server.create_app(target, secret_key="s" * 40, admin_username="boss",
+                             admin_password_hash=server.hash_password(ADMIN_PW), check_interval_s=120,
+                             db_schema=schema, **extra)
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def client(request, tmp_path):
+    if request.param == "sqlite":
+        yield TestClient(make_app(tmp_path / "t.db"))
+        return
+    schema = request.getfixturevalue("pg_schema")
+    application = make_app(PG_URL, schema)
+    yield TestClient(application)
+    application.state.db._drop()               # close its connection before the schema is dropped
 
 
 def admin_login(client):
@@ -184,66 +209,59 @@ def test_accounts_survive_a_restart_with_a_wiped_disk(tmp_path):
     assert login(second, "keeper", password).status_code == 200
 
 
-class FakeUpstash:
-    """Stands in for Upstash's REST endpoint: POST a JSON command array, get {"result": ...}."""
-
-    def __init__(self):
-        self.store = {}
-        self.auth = []
-
-    def urlopen(self, request, timeout=None):
-        import io
-        import json
-
-        self.auth.append(request.get_header("Authorization"))
-        command, *args = json.loads(request.data)
-        if command == "SET":
-            self.store[args[0]] = args[1]
-            reply = {"result": "OK"}
-        elif command == "GET":
-            reply = {"result": self.store.get(args[0])}
-        else:
-            reply = {"error": f"ERR unknown command '{command}'"}
-        return io.BytesIO(json.dumps(reply).encode())
+def test_usernames_ignore_case(client):
+    admin_login(client)
+    password = create_user(client, "Anita")
+    r = client.post("/admin/users", data={"csrf": csrf(client), "username": "anita", "max_devices": 2,
+                                          "days": "", "note": ""})
+    assert "already exists" in r.text
+    assert login(client, "ANITA", password).status_code == 200
 
 
-def test_upstash_backup_roundtrip(tmp_path, monkeypatch):
-    fake = FakeUpstash()
-    monkeypatch.setattr("urllib.request.urlopen", fake.urlopen)
-    backup = server.UpstashBackup("https://example.upstash.io/", "tok")
-    target = tmp_path / "restored.db"
-    assert backup.restore(target) is False                 # nothing saved yet
-    source = tmp_path / "source.db"
-    source.write_bytes(bytes(range(256)) * 4)              # binary, not text
-    backup.save(source)
-    assert backup.restore(target) is True
-    assert target.read_bytes() == source.read_bytes()
-    assert set(fake.auth) == {"Bearer tok"}
+def test_postgres_accounts_survive_a_restart(pg_schema):
+    first = make_app(PG_URL, pg_schema)
+    password = create_user(admin_login(TestClient(first)), "keeper")
+    token = login(TestClient(first), "keeper", password).json()["token"]
+    first.state.db._drop()
+    second = TestClient(make_app(PG_URL, pg_schema))      # a new server process (Render restart)
+    assert check(second, token).json()["status"] == "active"
+    second.app.state.db._drop()
 
 
-def test_accounts_survive_a_restart_with_upstash(tmp_path, monkeypatch):
-    fake = FakeUpstash()
-    monkeypatch.setattr("urllib.request.urlopen", fake.urlopen)
-    monkeypatch.setenv("UPSTASH_REDIS_REST_URL", "https://example.upstash.io")
-    monkeypatch.setenv("UPSTASH_REDIS_REST_TOKEN", "tok")
-    monkeypatch.setenv("BACKUP_CONNECTION_STRING", "ignored-when-upstash-is-set")
-    assert isinstance(server.backup_from_env(), server.UpstashBackup)
+def test_postgres_reconnects_after_the_link_drops(pg_schema):
+    import psycopg
 
-    def boot(folder):
-        return TestClient(server.create_app(tmp_path / folder / "t.db", secret_key="s" * 40, admin_username="boss",
-                                            admin_password_hash=server.hash_password(ADMIN_PW)))
-
-    first = admin_login(boot("disk1"))
-    password = create_user(first, "keeper")
-    second = boot("disk2")                                 # new container, empty disk
-    assert login(second, "keeper", password).status_code == 200
+    application = make_app(PG_URL, pg_schema)
+    c = admin_login(TestClient(application))
+    password = create_user(c, "steady")
+    pid = application.state.db._conn.info.backend_pid
+    with psycopg.connect(PG_URL, autocommit=True) as admin:       # e.g. the pooler closed it
+        admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    assert login(c, "steady", password).status_code == 200
+    assert application.state.db._conn.info.backend_pid != pid
+    application.state.db._drop()
 
 
-def test_upstash_error_is_raised(monkeypatch):
-    fake = FakeUpstash()
-    monkeypatch.setattr("urllib.request.urlopen", fake.urlopen)
-    with pytest.raises(RuntimeError, match="Upstash"):
-        server.UpstashBackup("https://example.upstash.io", "tok")._command("NOPE")
+def test_postgres_tables_have_row_level_security(pg_schema):
+    import psycopg
+
+    make_app(PG_URL, pg_schema).state.db._drop()
+    with psycopg.connect(PG_URL) as conn:
+        rows = conn.execute("SELECT relname, relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                            " WHERE n.nspname = %s AND c.relkind = 'r' ORDER BY relname", (pg_schema,)).fetchall()
+    assert rows == [("audit", True), ("sessions", True), ("users", True)]
+
+
+def test_postgres_schema_name_checked():
+    with pytest.raises(ValueError, match="DATABASE_SCHEMA"):
+        server.PostgresDatabase("postgresql://unused", 'x"; DROP TABLE users; --')
+
+
+def test_row_reads_like_sqlite_row():
+    row = server.Row(["id", "username"], (7, "anita"))
+    assert row[0] == 7 and row["username"] == "anita" and list(row) == [7, "anita"] and row.keys() == ["id", "username"]
+    with pytest.raises(IndexError):
+        row["missing"]
 
 
 def test_client_ip_header(monkeypatch):

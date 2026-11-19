@@ -1,6 +1,6 @@
 # Render blueprint: the license server on Render's free plan (no card needed).
-# The free plan's disk is wiped on every restart and sleep, so the accounts database is kept
-# in a free Upstash Redis database (UPSTASH_REDIS_REST_URL / _TOKEN) and restored on boot.
+# Accounts live in a free Supabase Postgres database (DATABASE_URL = Supabase's "Session pooler"
+# connection string), in their own schema that Supabase's public API doesn't expose.
 services:
   - type: web
     name: jarvis-license
@@ -16,13 +16,13 @@ services:
         value: "3.13.5"
       - key: CHECK_INTERVAL_S
         value: "300"
+      - key: DATABASE_SCHEMA
+        value: jarvis_license
       - key: SECRET_KEY
         generateValue: true
       - key: ADMIN_USERNAME
         sync: false
       - key: ADMIN_PASSWORD_HASH
         sync: false
-      - key: UPSTASH_REDIS_REST_URL
-        sync: false
-      - key: UPSTASH_REDIS_REST_TOKEN
+      - key: DATABASE_URL
         sync: false
