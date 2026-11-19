@@ -1,0 +1,28 @@
+# Render blueprint: the license server on Render's free plan (no card needed).
+# The free plan's disk is wiped on every restart and sleep, so the accounts database is kept
+# in a free Upstash Redis database (UPSTASH_REDIS_REST_URL / _TOKEN) and restored on boot.
+services:
+  - type: web
+    name: jarvis-license
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -w 1 -k uvicorn.workers.UvicornWorker --timeout 120 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
+      - key: CHECK_INTERVAL_S
+        value: "300"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

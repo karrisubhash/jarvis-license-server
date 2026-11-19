@@ -1,0 +1,5 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+gunicorn>=22,<24
+python-multipart>=0.0.9
+azure-storage-blob>=12.19,<13
