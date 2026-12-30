@@ -4,10 +4,10 @@ Decides who may use the copies of Jarvis you give out. You create a username and
 each person on the admin page; their Jarvis signs in once and then checks in every 5 minutes.
 Disable or delete them and their Jarvis stops at its next check-in.
 
-- **Admin page:** https://jarvis-license-7fpb.onrender.com/admin
+- **Admin page:** https://jarvis-license-eh4a.onrender.com/admin
 - **Admin login:** in `data/jarvis_secrets/license_admin.txt` on the admin's PC (never commit it)
 - **Hosting (all free, no card):**
-  - Server: [Render](https://dashboard.render.com/web/srv-dbve02brjlhs73bm3tag) free web service
+  - Server: [Render](https://dashboard.render.com/web/srv-dcqgrd5ckfvc73c2egkg) free web service
     `jarvis-license`, Singapore, deployed automatically from this repo's `main` branch.
   - Database: Supabase Postgres (project `ggrgornoampnhlskfvqn`, Tokyo), schema `jarvis_license`
     (tables `users`, `sessions`, `audit`). Not in `public`, so Supabase's web API can't reach it;
